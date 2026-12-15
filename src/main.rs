@@ -502,11 +502,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             last_space_press,
                             is_grounded,
                         } => {
-                            let is_swimming = world.get_block(
-                                camera.position.x.floor() as i32,
-                                (camera.position.y + 1.0).floor() as i32,
-                                camera.position.z.floor() as i32,
-                            ) == Block::Water
+                            let is_swimming = world
+                                .get_block(
+                                    camera.position.x.floor() as i32,
+                                    (camera.position.y + 1.0).floor() as i32,
+                                    camera.position.z.floor() as i32,
+                                )
+                                .is_water()
                                 && !*is_flying;
 
                             let unlock_requested = key.kind == KeyEventKind::Press
@@ -705,11 +707,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } => {
                 mouse_look.update_camera(camera)?;
 
-                let is_swimming = world.get_block(
-                    camera.position.x.floor() as i32,
-                    (camera.position.y + 1.0).floor() as i32,
-                    camera.position.z.floor() as i32,
-                ) == Block::Water
+                let is_swimming = world
+                    .get_block(
+                        camera.position.x.floor() as i32,
+                        (camera.position.y + 1.0).floor() as i32,
+                        camera.position.z.floor() as i32,
+                    )
+                    .is_water()
                     && !*is_flying;
 
                 let speed = if is_swimming { 2.5 } else { 5.0 };
@@ -770,9 +774,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let world_x = (next_pos_x.x + ox).floor() as i32;
                         let world_y = (next_pos_x.y + py).floor() as i32;
                         let world_z = (next_pos_x.z + oz).floor() as i32;
-                        if world.get_block(world_x, world_y, world_z) != Block::Air
-                            && world.get_block(world_x, world_y, world_z) != Block::Water
-                        {
+                        let block = world.get_block(world_x, world_y, world_z);
+                        if block != Block::Air && !block.is_water() {
                             collided_x = true;
                             break;
                         }
@@ -799,9 +802,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let world_x = (next_pos_z.x + ox).floor() as i32;
                         let world_y = (next_pos_z.y + py).floor() as i32;
                         let world_z = (next_pos_z.z + oz).floor() as i32;
-                        if world.get_block(world_x, world_y, world_z) != Block::Air
-                            && world.get_block(world_x, world_y, world_z) != Block::Water
-                        {
+                        let block = world.get_block(world_x, world_y, world_z);
+                        if block != Block::Air && !block.is_water() {
                             collided_z = true;
                             break;
                         }
@@ -828,9 +830,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let world_x = (next_pos_y.x + ox).floor() as i32;
                         let world_y = (next_pos_y.y + py).floor() as i32;
                         let world_z = (next_pos_y.z + oz).floor() as i32;
-                        if world.get_block(world_x, world_y, world_z) != Block::Air
-                            && world.get_block(world_x, world_y, world_z) != Block::Water
-                        {
+                        let block = world.get_block(world_x, world_y, world_z);
+                        if block != Block::Air && !block.is_water() {
                             collided_y = true;
                             break;
                         }
@@ -857,11 +858,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     camera.position.y + 1.5,
                     camera.position.z + hitbox_depth * 0.5,
                 );
-                let camera_underwater = world.get_block(
-                    eye_position.x.floor() as i32,
-                    eye_position.y.floor() as i32,
-                    eye_position.z.floor() as i32,
-                ) == Block::Water;
+                let camera_underwater = world
+                    .get_block(
+                        eye_position.x.floor() as i32,
+                        eye_position.y.floor() as i32,
+                        eye_position.z.floor() as i32,
+                    )
+                    .is_water();
                 let view = camera.get_view_matrix_at(eye_position);
 
                 let projection =
@@ -873,13 +876,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let camera_chunk_z = (camera.position.z.floor() as i32).div_euclid(CHUNK_SIZE);
                 world.ensure_render_distance(camera_chunk_x, camera_chunk_z);
                 world.advance_clouds(delta_time);
+                world.advance_water(delta_time);
                 let cloud_drift = world.cloud_drift();
 
                 // Opaque terrain establishes the depth buffer first.  Water is
                 // composited afterwards, allowing terrain behind it to remain visible.
                 for face in world
                     .visible_faces(camera_chunk_x, camera_chunk_z)
-                    .filter(|face| face.block != Block::Water)
+                    .filter(|face| !face.block.is_water())
                 {
                     let vertices = face.corners.map(|[x, y, z]| {
                         let (drift_x, drift_z) = if face.block == Block::Cloud {
@@ -911,7 +915,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 for face in world
                     .visible_faces(camera_chunk_x, camera_chunk_z)
-                    .filter(|face| face.block == Block::Water)
+                    .filter(|face| face.block.is_water())
                 {
                     let vertices = face.corners.map(|[x, y, z]| Vec3::new(x, y, z));
                     let normal = triangle_normal(vertices[0], vertices[1], vertices[2]);
@@ -919,7 +923,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                     let (ch, color) = block_shade(
-                        Block::Water,
+                        face.block,
                         0.18 + Vec3::dot(normal, light_dir).max(0.0) * 0.82,
                     );
                     for [a, b, c] in [
@@ -979,6 +983,7 @@ fn block_shade(block: Block, brightness: f32) -> (char, TerminalColor) {
         Block::Leaves => (0.88, TerminalColor::Ansi256(34)),
         Block::Cloud => (1.0, TerminalColor::Ansi256(255)),
         Block::Water => (0.6, TerminalColor::Ansi256(21)),
+        Block::FlowingWater(_) => (0.65, TerminalColor::Ansi256(27)),
         Block::Air => (0.0, TerminalColor::Ansi256(250)),
     };
     (shade_char(brightness * material_brightness), color)

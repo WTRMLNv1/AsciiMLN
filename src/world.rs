@@ -1,11 +1,13 @@
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const CHUNK_SIZE: i32 = 16;
 pub const WORLD_HEIGHT: i32 = 64;
 pub const RENDER_DISTANCE: i32 = 4;
 pub const CLOUD_HEIGHT: i32 = 60;
 pub const SEA_LEVEL: i32 = 30;
+const WATER_TICK_INTERVAL: f32 = 0.2;
+pub const MAX_WATER_LEVEL: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
@@ -17,6 +19,21 @@ pub enum Block {
     Leaves,
     Cloud,
     Water,
+    FlowingWater(u8),
+}
+
+impl Block {
+    pub fn is_water(self) -> bool {
+        matches!(self, Block::Water | Block::FlowingWater(_))
+    }
+
+    pub fn water_level(self) -> Option<u8> {
+        match self {
+            Block::Water => Some(MAX_WATER_LEVEL),
+            Block::FlowingWater(level) => Some(level.clamp(1, MAX_WATER_LEVEL)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +62,9 @@ pub struct World {
     cloud_noise: Fbm<Perlin>,
     cloud_time: f32,
     basin_noise: Perlin,
+    water_queue: VecDeque<(i32, i32, i32)>,
+    water_queued: HashSet<(i32, i32, i32)>,
+    water_tick_timer: f32,
 }
 
 impl World {
@@ -67,6 +87,9 @@ impl World {
             // A seed-dependent starting point keeps drift deterministic per world.
             cloud_time: (seed % 10_000) as f32 * 0.001,
             basin_noise: Perlin::new(seed_u32.wrapping_add(6)),
+            water_queue: VecDeque::new(),
+            water_queued: HashSet::new(),
+            water_tick_timer: 0.0,
         }
     }
 
@@ -152,6 +175,140 @@ impl World {
         }
         if lz == CHUNK_SIZE - 1 {
             self.refresh_chunk_faces(cx, cz + 1);
+        }
+
+        self.enqueue_water_and_neighbors(x, y, z);
+    }
+
+    pub fn advance_water(&mut self, delta_seconds: f32) {
+        self.water_tick_timer += delta_seconds;
+        let mut steps = 0;
+        while self.water_tick_timer >= WATER_TICK_INTERVAL && steps < 3 {
+            self.water_tick_timer -= WATER_TICK_INTERVAL;
+            self.step_water();
+            steps += 1;
+        }
+    }
+
+    pub fn step_water(&mut self) {
+        if self.water_queue.is_empty() {
+            return;
+        }
+
+        let batch = std::mem::take(&mut self.water_queue);
+        self.water_queued.clear();
+
+        let mut changes = Vec::new();
+        for (x, y, z) in batch {
+            if !(0..WORLD_HEIGHT).contains(&y) {
+                continue;
+            }
+            let cx = x.div_euclid(CHUNK_SIZE);
+            let cz = z.div_euclid(CHUNK_SIZE);
+            if !self.chunks.contains_key(&(cx, cz)) {
+                continue;
+            }
+
+            let current = self.get_block(x, y, z);
+            if current == Block::Water {
+                continue;
+            }
+            if current != Block::Air && !matches!(current, Block::FlowingWater(_)) {
+                continue;
+            }
+
+            let desired = self.desired_water_state(x, y, z);
+            if desired != current {
+                changes.push(((x, y, z), desired));
+            }
+        }
+
+        if changes.is_empty() {
+            return;
+        }
+
+        let mut dirty_chunks = HashSet::new();
+        for ((x, y, z), new_block) in changes {
+            let cx = x.div_euclid(CHUNK_SIZE);
+            let cz = z.div_euclid(CHUNK_SIZE);
+            let lx = x.rem_euclid(CHUNK_SIZE);
+            let lz = z.rem_euclid(CHUNK_SIZE);
+
+            if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
+                chunk.blocks[block_index(lx, y, lz)] = new_block;
+                dirty_chunks.insert((cx, cz));
+                if lx == 0 {
+                    dirty_chunks.insert((cx - 1, cz));
+                }
+                if lx == CHUNK_SIZE - 1 {
+                    dirty_chunks.insert((cx + 1, cz));
+                }
+                if lz == 0 {
+                    dirty_chunks.insert((cx, cz - 1));
+                }
+                if lz == CHUNK_SIZE - 1 {
+                    dirty_chunks.insert((cx, cz + 1));
+                }
+                self.enqueue_water_and_neighbors(x, y, z);
+            }
+        }
+
+        for (cx, cz) in dirty_chunks {
+            self.refresh_chunk_faces(cx, cz);
+        }
+    }
+
+    fn desired_water_state(&self, x: i32, y: i32, z: i32) -> Block {
+        if y + 1 < WORLD_HEIGHT && self.get_block(x, y + 1, z).is_water() {
+            return Block::FlowingWater(MAX_WATER_LEVEL);
+        }
+
+        let mut max_neighbor_level = 0u8;
+        for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+            let neighbor = self.get_block(nx, y, nz);
+            if let Some(level) = neighbor.water_level() {
+                let can_spread_horizontally = if neighbor == Block::Water {
+                    true
+                } else if y > 0 {
+                    let below = self.get_block(nx, y - 1, nz);
+                    below != Block::Air && !below.is_water()
+                } else {
+                    true
+                };
+
+                if can_spread_horizontally {
+                    max_neighbor_level = max_neighbor_level.max(level);
+                }
+            }
+        }
+
+        if max_neighbor_level > 1 {
+            Block::FlowingWater(max_neighbor_level - 1)
+        } else {
+            Block::Air
+        }
+    }
+
+    fn enqueue_water_and_neighbors(&mut self, x: i32, y: i32, z: i32) {
+        for (wx, wy, wz) in [
+            (x, y, z),
+            (x + 1, y, z),
+            (x - 1, y, z),
+            (x, y + 1, z),
+            (x, y - 1, z),
+            (x, y, z + 1),
+            (x, y, z - 1),
+        ] {
+            self.enqueue_water_update(wx, wy, wz);
+        }
+    }
+
+    fn enqueue_water_update(&mut self, x: i32, y: i32, z: i32) {
+        if !(0..WORLD_HEIGHT).contains(&y) {
+            return;
+        }
+        if self.water_queued.insert((x, y, z)) {
+            self.water_queue.push_back((x, y, z));
         }
     }
 
@@ -592,13 +749,14 @@ fn block_at_height(surface: i32, y: i32) -> Block {
 }
 
 fn face_is_exposed(block: Block, neighbor: Block) -> bool {
-    match block {
+    if block.is_water() {
         // Water only needs faces against air; faces against terrain would be
         // invisible and prevent translucent water from revealing that terrain.
-        Block::Water => neighbor == Block::Air,
+        neighbor == Block::Air
+    } else {
         // Opaque blocks need a face at a water boundary so they can show
         // through the translucent water pass.
-        _ => matches!(neighbor, Block::Air | Block::Water),
+        neighbor == Block::Air || neighbor.is_water()
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -611,13 +769,18 @@ pub enum FaceDirection {
     South,
 }
 fn add_face(faces: &mut Vec<Face>, block: Block, x: i32, y: i32, z: i32, d: FaceDirection) {
+    let height = match block {
+        Block::FlowingWater(level) => level.clamp(1, MAX_WATER_LEVEL) as f32 / MAX_WATER_LEVEL as f32,
+        _ => 1.0,
+    };
     let (x, y, z) = (x as f32, y as f32, z as f32);
+    let top_y = y + height;
     let corners = match d {
         FaceDirection::Top => [
-            [x, y + 1.0, z],
-            [x, y + 1.0, z + 1.0],
-            [x + 1.0, y + 1.0, z + 1.0],
-            [x + 1.0, y + 1.0, z],
+            [x, top_y, z],
+            [x, top_y, z + 1.0],
+            [x + 1.0, top_y, z + 1.0],
+            [x + 1.0, top_y, z],
         ],
         FaceDirection::Bottom => [
             [x, y, z],
@@ -627,26 +790,26 @@ fn add_face(faces: &mut Vec<Face>, block: Block, x: i32, y: i32, z: i32, d: Face
         ],
         FaceDirection::West => [
             [x, y, z + 1.0],
-            [x, y + 1.0, z + 1.0],
-            [x, y + 1.0, z],
+            [x, top_y, z + 1.0],
+            [x, top_y, z],
             [x, y, z],
         ],
         FaceDirection::East => [
             [x + 1.0, y, z],
-            [x + 1.0, y + 1.0, z],
-            [x + 1.0, y + 1.0, z + 1.0],
+            [x + 1.0, top_y, z],
+            [x + 1.0, top_y, z + 1.0],
             [x + 1.0, y, z + 1.0],
         ],
         FaceDirection::North => [
             [x, y, z],
-            [x, y + 1.0, z],
-            [x + 1.0, y + 1.0, z],
+            [x, top_y, z],
+            [x + 1.0, top_y, z],
             [x + 1.0, y, z],
         ],
         FaceDirection::South => [
             [x + 1.0, y, z + 1.0],
-            [x + 1.0, y + 1.0, z + 1.0],
-            [x, y + 1.0, z + 1.0],
+            [x + 1.0, top_y, z + 1.0],
+            [x, top_y, z + 1.0],
             [x, y, z + 1.0],
         ],
     };
@@ -729,5 +892,77 @@ mod tests {
             world.generated_block_at(cloud.0, CLOUD_HEIGHT, cloud.1),
             Block::Cloud
         );
+    }
+
+    #[test]
+    fn water_spreads_four_levels_and_dries_when_blocked() {
+        let mut world = World::new(1234);
+        world.ensure_render_distance(0, 0);
+
+        // Build a flat stone platform at y = 49 and clear air above it at y = 50.
+        for z in 2..=6 {
+            for x in 2..=10 {
+                world.set_block(x, 49, z, Block::Stone);
+                world.set_block(x, 50, z, Block::Air);
+            }
+        }
+
+        // Place a source block at (4, 50, 4) and step water 4 times.
+        world.set_block(4, 50, 4, Block::Water);
+        for _ in 0..4 {
+            world.step_water();
+        }
+
+        assert_eq!(world.get_block(4, 50, 4), Block::Water);
+        assert_eq!(world.get_block(5, 50, 4), Block::FlowingWater(3));
+        assert_eq!(world.get_block(6, 50, 4), Block::FlowingWater(2));
+        assert_eq!(world.get_block(7, 50, 4), Block::FlowingWater(1));
+        assert_eq!(world.get_block(8, 50, 4), Block::Air);
+        // Also spreads to the other horizontal sides.
+        assert_eq!(world.get_block(3, 50, 4), Block::FlowingWater(3));
+        assert_eq!(world.get_block(4, 50, 5), Block::FlowingWater(3));
+        assert_eq!(world.get_block(4, 50, 3), Block::FlowingWater(3));
+
+        // Removing the source causes flowing water to dry up.
+        world.set_block(4, 50, 4, Block::Air);
+        for _ in 0..5 {
+            world.step_water();
+        }
+        assert_eq!(world.get_block(5, 50, 4), Block::Air);
+        assert_eq!(world.get_block(6, 50, 4), Block::Air);
+        assert_eq!(world.get_block(7, 50, 4), Block::Air);
+    }
+
+    #[test]
+    fn falling_water_fills_whole_block_and_spreads_at_bottom() {
+        let mut world = World::new(1234);
+        world.ensure_render_distance(0, 0);
+
+        // Clear a vertical shaft from y = 49 down to floor at y = 47, with stone
+        // walls at y = 50 around the source so it only enters the shaft from above.
+        for z in 4..=8 {
+            for x in 4..=8 {
+                world.set_block(x, 47, z, Block::Stone);
+                for y in 48..=49 {
+                    world.set_block(x, y, z, Block::Air);
+                }
+                world.set_block(x, 50, z, Block::Stone);
+            }
+        }
+
+        // Place source in the air at (6, 50, 6) and let it fall and spread.
+        world.set_block(6, 50, 6, Block::Water);
+        for _ in 0..6 {
+            world.step_water();
+        }
+
+        // Falling column fills the whole block (level 4).
+        assert_eq!(world.get_block(6, 49, 6), Block::FlowingWater(4));
+        assert_eq!(world.get_block(6, 48, 6), Block::FlowingWater(4));
+        // Does not spread horizontally in mid-air.
+        assert_eq!(world.get_block(7, 49, 6), Block::Air);
+        // Spreads horizontally once it hits the stone floor at y = 47.
+        assert_eq!(world.get_block(7, 48, 6), Block::FlowingWater(3));
+        assert_eq!(world.get_block(8, 48, 6), Block::FlowingWater(2));
     }
 }
