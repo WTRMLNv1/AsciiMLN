@@ -766,7 +766,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (hitbox_width, hitbox_depth),
                 ];
                 for (ox, oz) in x_offsets {
-                    for py in [0.0, hitbox_height - 0.1] {
+                    for py in [0.0, 1.0, hitbox_height - 0.1] {
                         let world_x = (next_pos_x.x + ox).floor() as i32;
                         let world_y = (next_pos_x.y + py).floor() as i32;
                         let world_z = (next_pos_x.z + oz).floor() as i32;
@@ -795,7 +795,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (hitbox_width, hitbox_depth),
                 ];
                 for (ox, oz) in z_offsets {
-                    for py in [0.0, hitbox_height - 0.1] {
+                    for py in [0.0, 1.0, hitbox_height - 0.1] {
                         let world_x = (next_pos_z.x + ox).floor() as i32;
                         let world_y = (next_pos_z.y + py).floor() as i32;
                         let world_z = (next_pos_z.z + oz).floor() as i32;
@@ -824,7 +824,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (hitbox_width, hitbox_depth),
                 ];
                 for (ox, oz) in y_offsets {
-                    for py in [0.0, hitbox_height - 0.1] {
+                    for py in [0.0, 1.0, hitbox_height - 0.1] {
                         let world_x = (next_pos_y.x + ox).floor() as i32;
                         let world_y = (next_pos_y.y + py).floor() as i32;
                         let world_z = (next_pos_y.z + oz).floor() as i32;
@@ -853,9 +853,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 camera.position = next_position;
 
                 let eye_position = Vec3::new(
-                    camera.position.x + 0.5,
+                    camera.position.x + hitbox_width * 0.5,
                     camera.position.y + 1.5,
-                    camera.position.z + 0.5,
+                    camera.position.z + hitbox_depth * 0.5,
                 );
                 let camera_underwater = world.get_block(
                     eye_position.x.floor() as i32,
@@ -865,7 +865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let view = camera.get_view_matrix_at(eye_position);
 
                 let projection =
-                    Mat4::perspective(camera.fov, width as f32 / (height as f32 * 2.0), 0.1, 100.0);
+                    Mat4::perspective(camera.fov, width as f32 / (height as f32 * 2.0), 0.05, 100.0);
 
                 let mvp = Mat4::multiply(projection, view);
                 let light_dir = Vec3::new(-0.35, 0.65, 0.68).normalize();

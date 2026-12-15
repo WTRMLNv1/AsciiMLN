@@ -98,7 +98,7 @@ pub fn clip_and_project_triangle_with_depth(
 
     let projected: Vec<_> = clipped
         .into_iter()
-        .map(|vertex| project_clip_vertex(vertex, width, height))
+        .map(|vertex| project_clipped_vertex(vertex, width, height))
         .collect::<Option<_>>()
         .unwrap_or_default();
     if projected.len() < 3 {
@@ -250,6 +250,34 @@ fn project_clip_vertex(vertex: ClipVertex, width: usize, height: usize) -> Optio
     })
 }
 
+/// Project a vertex that has already been clipped to `[-w, w]`, tolerating tiny
+/// floating-point overshoot at the frustum boundary so clipped polygons are not
+/// dropped.
+fn project_clipped_vertex(vertex: ClipVertex, width: usize, height: usize) -> Option<ScreenVertex> {
+    const CLIP_EPSILON: f32 = 1e-4;
+    if vertex.w <= 0.0 {
+        return None;
+    }
+
+    let ndc_x = vertex.x / vertex.w;
+    let ndc_y = vertex.y / vertex.w;
+    let ndc_z = vertex.z / vertex.w;
+    let range = (-1.0 - CLIP_EPSILON)..=(1.0 + CLIP_EPSILON);
+    if !range.contains(&ndc_x) || !range.contains(&ndc_y) || !range.contains(&ndc_z) {
+        return None;
+    }
+
+    let ndc_x = ndc_x.clamp(-1.0, 1.0);
+    let ndc_y = ndc_y.clamp(-1.0, 1.0);
+    let ndc_z = ndc_z.clamp(-1.0, 1.0);
+
+    Some(ScreenVertex {
+        x: (ndc_x + 1.0) * 0.5 * width as f32,
+        y: (1.0 - ndc_y) * 0.5 * height as f32,
+        depth: (ndc_z + 1.0) * 0.5,
+    })
+}
+
 fn clip_triangle(vertices: [ClipVertex; 3]) -> Vec<ClipVertex> {
     let mut polygon = vertices.to_vec();
     // The six clip-space inequalities are x/y/z >= -w and x/y/z <= w.
@@ -341,5 +369,29 @@ mod tests {
     fn single_vertex_projection_rejects_side_planes() {
         assert!(project_vertex(Vec3::new(1.1, 0.0, 0.0), &Mat4::identity(), 80, 24).is_none());
         assert!(project_vertex(Vec3::new(0.0, -1.1, 0.0), &Mat4::identity(), 80, 24).is_none());
+    }
+
+    #[test]
+    fn close_face_crossing_frustum_planes_is_not_dropped() {
+        let projection = Mat4::perspective(70.0f32.to_radians(), 2.0, 0.05, 100.0);
+        // Simulate a block face 0.3 units in front of the camera spanning [-0.5, 0.5] in X/Y.
+        let triangles = clip_and_project_triangle_with_depth(
+            [
+                Vec3::new(-0.5, -0.5, -0.3),
+                Vec3::new(0.5, -0.5, -0.3),
+                Vec3::new(0.5, 0.5, -0.3),
+            ],
+            &projection,
+            120,
+            40,
+        );
+
+        assert!(!triangles.is_empty());
+        for triangle in triangles {
+            for vertex in triangle {
+                assert!((0.0..=120.0).contains(&vertex.x));
+                assert!((0.0..=40.0).contains(&vertex.y));
+            }
+        }
     }
 }
