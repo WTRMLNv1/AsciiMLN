@@ -419,54 +419,42 @@ impl World {
 
         let mut t = 0.0;
         while t < max_dist {
-            if t_max_x < t_max_y && t_max_x < t_max_z {
+            let face = if t_max_x < t_max_y && t_max_x < t_max_z {
                 voxel_x += step_x;
                 t = t_max_x;
                 t_max_x += t_delta_x;
-                let face = if step_x > 0 {
+                if step_x > 0 {
                     FaceDirection::West
                 } else {
                     FaceDirection::East
-                };
-                if self.get_block(voxel_x, voxel_y, voxel_z) != Block::Air {
-                    return Some((
-                        crate::math::vec::IVec3::new(voxel_x, voxel_y, voxel_z),
-                        face,
-                        t,
-                    ));
                 }
             } else if t_max_y < t_max_z {
                 voxel_y += step_y;
                 t = t_max_y;
                 t_max_y += t_delta_y;
-                let face = if step_y > 0 {
+                if step_y > 0 {
                     FaceDirection::Bottom
                 } else {
                     FaceDirection::Top
-                };
-                if self.get_block(voxel_x, voxel_y, voxel_z) != Block::Air {
-                    return Some((
-                        crate::math::vec::IVec3::new(voxel_x, voxel_y, voxel_z),
-                        face,
-                        t,
-                    ));
                 }
             } else {
                 voxel_z += step_z;
                 t = t_max_z;
                 t_max_z += t_delta_z;
-                let face = if step_z > 0 {
+                if step_z > 0 {
                     FaceDirection::North
                 } else {
                     FaceDirection::South
-                };
-                if self.get_block(voxel_x, voxel_y, voxel_z) != Block::Air {
-                    return Some((
-                        crate::math::vec::IVec3::new(voxel_x, voxel_y, voxel_z),
-                        face,
-                        t,
-                    ));
                 }
+            };
+
+            let block = self.get_block(voxel_x, voxel_y, voxel_z);
+            if block != Block::Air && !block.is_water() {
+                return Some((
+                    crate::math::vec::IVec3::new(voxel_x, voxel_y, voxel_z),
+                    face,
+                    t,
+                ));
             }
         }
 
@@ -964,5 +952,26 @@ mod tests {
         // Spreads horizontally once it hits the stone floor at y = 47.
         assert_eq!(world.get_block(7, 48, 6), Block::FlowingWater(3));
         assert_eq!(world.get_block(8, 48, 6), Block::FlowingWater(2));
+    }
+
+    #[test]
+    fn raycast_passes_through_water_to_solid_blocks() {
+        let mut world = World::new(1234);
+        world.ensure_render_distance(0, 0);
+
+        world.set_block(4, 50, 4, Block::Air);
+        world.set_block(5, 50, 4, Block::Water);
+        world.set_block(6, 50, 4, Block::FlowingWater(2));
+        world.set_block(7, 50, 4, Block::Stone);
+
+        let hit = world
+            .raycast(
+                crate::math::vec::Vec3::new(4.5, 50.5, 4.5),
+                crate::math::vec::Vec3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("raycast should hit the stone behind water");
+
+        assert_eq!(hit.0, crate::math::vec::IVec3::new(7, 50, 4));
     }
 }
