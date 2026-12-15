@@ -22,7 +22,7 @@ truly revolutionary!!
 * wasd, space, c for down (shift wasnt working dont ask), and mouse to look around
 * only changes the changed chars so it dont gotta do much
 * collision (AABB collision 🤓👆) so you dont clip through. the eye position is centered and the frustum is clamped, so blocks touching your hitbox stay rendered instead of vanishing
-* ~~~~work in the mines~~~~ mining was also implemented (DDA Ray casting 🤓👆) with 4.5 blocks distance max to vapourise blocks (no delay lmfao)
+* mining was also implemented (DDA Ray casting 🤓👆) with 4.5 blocks distance max to vapourise blocks (no delay lmfao)
 * rays pass straight through water to hit the solid blocks behind it, so you mine the lakebed instead of the lake. clouds are still mineable because NOTHING is sacred anymore
 * pressing H makes you high for 30 seconds and makes the world rainbow and slight screen wobble.
 * works on resize in theory (breaks slightly)
