@@ -10,22 +10,22 @@ AsciiMLN is a life-changing game-changing, tide-changing, table-flipping inventi
 
 It renders squares but with some goddamn text.
 
-fucktastic!
+truly revolutionary!!
 
 ## what does it do
 
 * renders a full 3d voxel (means block-based if you dont know) world using ONLY ascii characters, straight into your terminal, like its 1967 or smth
 * sum noice seed-based perlin noise world gen so we dont get superflat
 * clouds that smoothly move across the sky (just white blocks at y=60) generated with revolutionary perlin noise
-* water lakes with slightly translucent water that tints the blocks behind it. looks like water, behaves like water, doesn't flow, you can't swim in it, you can't drown in it.
-* underwater? enjoy your complimentary blue screen. no, not the windows kind (hopefully). the entire screen gets tinted blue when you go underwater
+* flowing water with slightly translucent rendering that tints the blocks behind it. it has 4 levels, spreads out horizontally, fills whole blocks when it falls, and dries up when it gets blocked. you can swim in it now. you still can't drown in it (yet)
+* underwater? enjoy your complimentary blue screen. no, not the windows kind (hopefully). the entire screen gets tinted blue when you go underwater, and the water is rendered double-sided so you can actually see the surface and the world from underneath
 * wasd, space, c for down (shift wasnt working dont ask), and mouse to look around
 * only changes the changed chars so it dont gotta do much
-* collision (AABB collision 🤓👆) so you dont clip through
-* works on resize in theory (breaks slightly)
-* ~~work in the mines~~ mining was also implemented (DDA Ray casting 🤓👆) with 4.5 blocks distance max to vapourise blocks (no delay lmfao)
-* clouds and water are also mineable because NOTHING is sacred anymore
+* collision (AABB collision 🤓👆) so you dont clip through. the eye position is centered and the frustum is clamped, so blocks touching your hitbox stay rendered instead of vanishing
+* ~~~~work in the mines~~~~ mining was also implemented (DDA Ray casting 🤓👆) with 4.5 blocks distance max to vapourise blocks (no delay lmfao)
+* rays pass straight through water to hit the solid blocks behind it, so you mine the lakebed instead of the lake. clouds are still mineable because NOTHING is sacred anymore
 * pressing H makes you high for 30 seconds and makes the world rainbow and slight screen wobble.
+* works on resize in theory (breaks slightly)
 
 ## gameplay typa shi
 
@@ -44,8 +44,8 @@ held together mostly with rust and spite, specifically:
 
   * **Camera**: Handles view and projection matrices.
   * **Pipeline**: Manages vertex projection and triangle rasterization.
-  * **Water rendering**: Slightly translucent water that tints the blocks behind it, plus a blue screen tint when underwater. swimming not included in the fucking package
-* **`world.rs`**: Handles the voxel data structure, chunk management, and procedural generation, including seed-based Perlin noise terrain and smoothly moving clouds.
+  * **Water rendering**: Slightly translucent, double-sided water that tints the blocks behind it and stays visible from underneath, plus a blue screen tint when underwater. swimming is now included in the package
+* **`world.rs`**: Handles the voxel data structure, chunk management, and procedural generation, including seed-based Perlin noise terrain and smoothly moving clouds, plus the 4-level flowing water simulation (spreads horizontally, fills whole blocks when falling, dries up when blocked).
 * **`terminal.rs`**: A low-level wrapper around `crossterm` for raw mode management and optimized rendering.
 
 ## Controls (this shoulda been higher up but fuck you)
@@ -61,7 +61,7 @@ held together mostly with rust and spite, specifically:
 ### In-Game
 
 * `W / A / S / D`: forward, left, back, right movement
-* `Space`: Up
+* `Space`: Up (also swims up)
 * `C`: Down (shift wasn't working, sybau)
 * `Esc` or `Ctrl + C`: Releases the cursor lock (i implemented cursor lock losers)
 * `Q`: Quits the game
@@ -108,13 +108,13 @@ run the install command again later if i somehow make the game less broken.
 
 * [Rust](https://www.rust-lang.org/tools/install) (latest stable)
 
-### ~~launch the nuclear bombs~~ run the game
+### ~~~~launch the nuclear bombs~~~~ run the game
 
 ```bash
 cargo run
 ```
 
-### ~~explode your pc~~ build
+### ~~~~explode your pc~~~~ build
 
 ```bash
 cargo build
