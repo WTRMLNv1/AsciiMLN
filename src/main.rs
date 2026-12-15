@@ -858,13 +858,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     camera.position.y + 1.5,
                     camera.position.z + hitbox_depth * 0.5,
                 );
-                let camera_underwater = world
-                    .get_block(
-                        eye_position.x.floor() as i32,
-                        eye_position.y.floor() as i32,
-                        eye_position.z.floor() as i32,
-                    )
-                    .is_water();
+                let eye_block = world.get_block(
+                    eye_position.x.floor() as i32,
+                    eye_position.y.floor() as i32,
+                    eye_position.z.floor() as i32,
+                );
+                let camera_underwater = match eye_block {
+                    Block::Water => true,
+                    Block::FlowingWater(level) => {
+                        eye_position.y.rem_euclid(1.0)
+                            <= level.clamp(1, crate::world::MAX_WATER_LEVEL) as f32
+                                / crate::world::MAX_WATER_LEVEL as f32
+                    }
+                    _ => false,
+                };
                 let view = camera.get_view_matrix_at(eye_position);
 
                 let projection =
@@ -919,12 +926,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let vertices = face.corners.map(|[x, y, z]| Vec3::new(x, y, z));
                     let normal = triangle_normal(vertices[0], vertices[1], vertices[2]);
-                    if Vec3::dot(normal, Vec3::sub(eye_position, vertices[0])) <= 0.0 {
-                        continue;
-                    }
+                    let facing = Vec3::dot(normal, Vec3::sub(eye_position, vertices[0]));
+                    // Render water double-sided so the surface and edges remain
+                    // visible when looking out from underwater.
+                    let lit_normal = if facing < 0.0 {
+                        Vec3::mul_scalar(normal, -1.0)
+                    } else {
+                        normal
+                    };
                     let (ch, color) = block_shade(
                         face.block,
-                        0.18 + Vec3::dot(normal, light_dir).max(0.0) * 0.82,
+                        0.18 + Vec3::dot(lit_normal, light_dir).max(0.0) * 0.82,
                     );
                     for [a, b, c] in [
                         [vertices[0], vertices[1], vertices[2]],
@@ -939,7 +951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
 
                 if camera_underwater {
-                    fb.tint_blue(0.20);
+                    fb.tint_blue(0.45);
                 }
 
                 if let Some(high_mode_elapsed) = player.high_mode_elapsed() {
